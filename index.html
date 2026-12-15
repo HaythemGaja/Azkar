@@ -429,7 +429,7 @@
         <label class="toggle-switch"><input type="checkbox" id="set-hap" onchange="toggleSetting('enableHaptics', this.checked)"><span class="slider"></span></label>
     </div>
     <div class="settings-row">
-        <span style="font-weight: bold;">تفعيل الإشعارات والتذكير</span>
+        <span style="font-weight: bold;">التذكير داخل التطبيق</span>
         <label class="toggle-switch"><input type="checkbox" id="set-notif" onchange="requestNotifications(this.checked)"><span class="slider"></span></label>
     </div>
 </div>
@@ -743,7 +743,7 @@ function showToast(message) {
 function requestNotifications(enable) {
     toggleSetting('notifications', enable);
     if(enable) {
-        showToast("تم تفعيل التذكيرات بنجاح! سيتم تنبيهك عند دخول وقت الأذكار.");
+        showToast("تم تفعيل التذكير داخل التطبيق! سننبهك عند فتح الأذكار إذا بقيت أذكار لم تقرأها.");
     }
 }
 
@@ -1098,13 +1098,15 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Trigger In-App Reminder on load if enabled
     if (appSettings.notifications) {
+        const reminderCat = azkarCurrentCat;
         setTimeout(() => {
-            let p = loadProgress(azkarCurrentCat);
-            if (Object.keys(p).length === 0) {
-                const categoryNames = { morning: 'الصباح', evening: 'المساء', sleep: 'النوم' };
-                if (categoryNames[azkarCurrentCat]) {
-                    showToast(`لا تنسَ قراءة أذكار ${categoryNames[azkarCurrentCat]}! 🕌`);
-                }
+            const categoryNames = { morning: 'الصباح', evening: 'المساء', sleep: 'النوم' };
+            if (!categoryNames[reminderCat]) return;
+            let p = loadProgress(reminderCat);
+            const items = getZikrData(reminderCat);
+            const allDone = items.length > 0 && items.every(z => p[z.id] === 0 || p[z.id] === 'skip');
+            if (!allDone) {
+                showToast(`لا تنسَ قراءة أذكار ${categoryNames[reminderCat]}! 🕌`);
             }
         }, 500); // Trigger shortly after load
     }

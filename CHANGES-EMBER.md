@@ -385,3 +385,161 @@ mechanism from G5. Observed sequence on this machine (Node v24.21.0):
 - There is still no build to run: nothing to compile (single static
   HTML file), so "build passes" means the syntax, serve, and harness
   checks above — nothing more is claimed.
+
+---
+
+# Third targeted pass (appended; pass 1 F1–F13 and pass 2 G1–G13 above were not redone)
+
+Scope, per the Dec 15 plan's targeted lane only: clean-checkout
+buildability, README accuracy, and security (exported-component
+surface, notification/alarm correctness). `index.html` re-read in
+full as it stood after pass 2 (1,115 lines), plus
+`tests/ember-fixes.mjs` and a clean-copy probe. Baseline first: the
+pass-2 harness still passed **36 passed, 0 failed** before any
+pass-3 edit. New pinning tests were added and run against the
+unfixed file first (authentic failures observed, see Tests), then
+the fixes below were applied.
+
+Removals: **none.** No rows, layout, or data values were removed or
+changed, and row order is unchanged. Two user-visible strings were
+corrected (H2) and disclosed here; `README.md` was added (H3) —
+documentation only, no app code.
+
+## Fixes applied (smallest correct change each)
+
+- **H1 — Load reminder never fired once any azkar were done.**
+  When the in-app reminder was enabled, the load-time reminder
+  checked `Object.keys(p).length === 0`, so a single done or skipped
+  item (e.g. `{"m0":0}` with 20 morning azkar remaining) suppressed
+  it for the whole day. It now fires unless every item in the
+  category is done or skipped (`p[id] === 0 || p[id] === 'skip'`
+  for all items, the same completion test `renderAzkar` uses);
+  progress is still re-read inside the 500 ms timeout, so finishing
+  the last item in that window still suppresses it. The category
+  is also captured at load (`reminderCat`, set after
+  `switchTab(initialTod)`), so switching tabs within the 500 ms
+  window no longer suppresses the reminder (switch to favorites)
+  or renames it to the new tab — the same capture pattern as G8.
+- **H2 — Enabling reminders promised a scheduled alert that does
+  not exist.** The success toast read "سيتم تنبيهك عند دخول وقت
+  الأذكار" ("you will be alerted when azkar time enters") and the
+  settings row was labelled "تفعيل الإشعارات والتذكير" (enable
+  notifications). The file contains no
+  `Notification.requestPermission`, no `new Notification`, and no
+  service worker (grep: 0 matches); the only timer besides UI
+  delays is the 60-second clock *display* tick. Nothing is
+  scheduled at any azkar time, and nothing can alert while the page
+  is closed. The toast and the row label now say what is true —
+  "التذكير داخل التطبيق" (in-app reminder): a toast on opening the
+  app when azkar remain (H1). No notification machinery was added;
+  that residual stays found-not-fixed below.
+- **H3 — No README: a clean checkout gave no run instructions.**
+  The tree held only `index.html`, this log, and `tests/`; a user
+  landing on the repo could not tell that nothing needs building
+  or installing. Added `README.md` stating exactly that (no build
+  step, static serve via `python3 -m http.server 8000`, or open
+  `index.html` directly), the real test command
+  (`node tests/ember-fixes.mjs`, built-ins only), what each setting
+  actually does, and the H2 reminder scope (in-app only; no
+  operating-system notifications, no background alarms). Every
+  README claim was checked against the code (categories from
+  `AZKAR_DATA`, translation toggle "for entries that carry one",
+  haptics guarded by `navigator.vibrate`, fonts with offline
+  fallbacks, clipboard/share gated to secure contexts).
+
+## Found, not fixed (with mechanism)
+
+Pass-1 N1–N10 and pass-2 N11–N15 otherwise stand unchanged and were
+not redone. H1/H2 narrow N1 only (its logic and wording were wrong;
+its missing-machinery half remains):
+
+- **N1 residual — Still no OS/background notifications or alarms.**
+  With H2 the UI no longer claims otherwise, and the in-app load
+  reminder (H1) is real while the page is opened. Delivering an
+  OS notification (permission request plus, on Chrome/Android, a
+  service-worker registration to show it) or a scheduled alert
+  while the page is closed would be new platform machinery — a
+  feature, out of scope for a targeted pass.
+- **N16 — Latent `innerHTML` sink in the render template, no live
+  payload.** `renderAzkar` interpolates shipped data fields
+  (`text`, `ref`, `virtue`, `translation`, `transliteration`) and
+  ids into `innerHTML` (including single-quoted `onclick`
+  arguments). Pass-3 probe re-verified all 63 items: no `<`, `>`,
+  `&`, `"`, `'`, or template markers in any of those fields, ids
+  all match `^[a-z]+\d+$` and are unique, counts are positive
+  integers. No stored or user-typed string reaches the sink
+  (progress values are clamped numbers/`'skip'` per G2, favorites
+  are only membership-tested, settings are booleans, the search
+  query is never rendered as HTML, toast text is `textContent`
+  per G5). So nothing a user can actually hit today; the sink
+  would only become live if a maintainer edited the data to
+  include markup characters. Escaping the whole render path was
+  rejected under the pass bar (theoretical, not reachable from
+  real data) — recorded here so a future data edit re-checks it.
+
+## Restated clean (checked this pass, no defect)
+
+- **Clean-checkout buildability:** the app is one self-contained
+  file — 1 inline `<script>`, no external script, zero local
+  `src`/`href` references (probe: every reference is `https:` fonts
+  or a `data:` URI). A clean copy containing only `index.html`,
+  `README.md`, and `tests/` passed the full harness and served
+  `200` (see Tests). Nothing to install or compile; `tests/`
+  uses Node built-ins only and loads `../index.html` relatively.
+- **Exported-surface analogue:** there is no `AndroidManifest`
+  or native component in this tree (single HTML file). The web
+  analogue — inline handlers and globals — was enumerated: 23
+  distinct inline handler strings, all static literals or
+  `${z.id}`/`${pVal}` from the verified data above;
+  `window.tapZikr`/`skipZikr`/`undoZikr`/`resetAzkar` plus classic
+  script function declarations are reachable only by same-origin
+  script, and no external script is loaded. Pattern grep for
+  `eval(`, `fetch(`, `XMLHttpRequest`, `WebSocket`,
+  `postMessage`, `document.write`, `new Notification`,
+  `serviceWorker`: **0 matches**.
+- **Manifest:** data-URI manifest still decodes to valid JSON
+  (double-encoding noted in pass 1 stands); icon SVG decodes;
+  `start_url` is `.`. Installability limits remain as pass-1 N2.
+- **Secrets:** pattern scan (api keys, passwords, private-key
+  headers, token prefixes) over `index.html` and the harness:
+  no matches. The app stores no credentials; its `localStorage`
+  keys are settings/stats/favorites/progress/scroll/theme/font.
+- CRLF preserved: still uniformly CRLF (1,117 CRLF, 0 bare LF).
+
+## Tests and verification (exact results)
+
+The harness gained a `seedProgress` helper and 6 third-pass tests
+(H1, H1b, H1c, H2, H3, H4), pinning every fix above; H1c and H4 are
+regression pins that pass before and after. Observed sequence on
+this machine (Node v24.21.0):
+
+- Baseline before pass-3 edits: **36 passed, 0 failed**.
+- Extended harness against the unfixed (post-pass-2) file, run
+  before any fix: **38 passed, 4 failed** — H1/H1b (`toasts=[]`
+  with partial progress), H2 (toast text was the old
+  "عند دخول وقت الأذكار" promise), H3 (`ENOENT` README.md).
+- Fixed file: **`node tests/ember-fixes.mjs` (from `Azkar/`) →
+  42 passed, 0 failed**.
+- `node --check` on the extracted inline script: OK (1 script
+  block).
+- Clean-copy check (`/tmp`, only `index.html` + `README.md` +
+  `tests/`): **42 passed, 0 failed**. Static serve of that copy:
+  `GET /` and `/index.html` → **200**, 82,059 bytes; `/README.md`
+  → **200**, 1,942 bytes.
+- Size after fixes: 1,117 lines (was 1,115), 82,059 bytes (was
+  81,883). CRLF preserved throughout (0 bare LF).
+
+## Unverified, plainly
+
+- No browser was opened and no emulator started (per orders):
+  the H1/H2 strings and reminder timing were verified through the
+  harness stubs only, not by pixels or a real `localStorage`.
+- Opening `index.html` via `file://` was not browser-tested; the
+  README recommends serving over `localhost` for
+  clipboard/share. Real-device share/clipboard and haptics remain
+  as pass-2 stated.
+- Google Fonts requires network access; offline fallback
+  appearance unverified (unchanged from passes 1–2).
+- There is still no build to run: nothing to compile (single
+  static HTML file), so "build passes" means the syntax, serve,
+  clean-copy, and harness checks above — nothing more is claimed.

@@ -560,6 +560,70 @@ await test('G13: icon-only buttons labelled; toggle focus visible', async () => 
   assert.ok(kid.innerHTML.includes('aria-label="تخطي"'));
 });
 
+// ---------- Third pass (H-series: notifications, README/clean-checkout, security surface) ----------
+function seedProgress(env, mode) {
+  const today = new Date().toDateString();
+  for (const cat of ['morning', 'evening', 'sleep']) {
+    const ids = JSON.parse(JSON.stringify(env.ev(`getZikrData('${cat}').map(z => z.id)`)));
+    const prog = {};
+    if (mode === 'partial') prog[ids[0]] = 0; // first item done, the rest remain
+    else for (const id of ids) prog[id] = 0; // complete
+    env.store.set(`progress_${cat}_${today}`, JSON.stringify(prog));
+  }
+}
+
+await test('H1: load reminder fires when progress is partial (not only when empty)', async () => {
+  const env = makeEnv({ storage: { azkar_settings: '{"notifications":true}' } });
+  seedProgress(env, 'partial');
+  env.fireDOMContentLoaded();
+  await sleep(700);
+  assert.ok(toastTexts(env).some(t => t.includes('لا تنسَ قراءة أذكار')), 'toasts=' + JSON.stringify(toastTexts(env)));
+});
+
+await test('H1b: load reminder uses category captured at load, not after a fast switch', async () => {
+  const env = makeEnv({ storage: { azkar_settings: '{"notifications":true}' } });
+  seedProgress(env, 'partial');
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('favorites'); // within the 500ms reminder delay
+  await sleep(700);
+  assert.ok(toastTexts(env).some(t => t.includes('لا تنسَ قراءة أذكار')), 'toasts=' + JSON.stringify(toastTexts(env)));
+});
+
+await test('H1c: no load reminder when the time-of-day category is complete', async () => {
+  const env = makeEnv({ storage: { azkar_settings: '{"notifications":true}' } });
+  seedProgress(env, 'complete');
+  env.fireDOMContentLoaded();
+  await sleep(700);
+  assert.ok(!toastTexts(env).some(t => t.includes('لا تنسَ قراءة أذكار')), 'toasts=' + JSON.stringify(toastTexts(env)));
+});
+
+await test('H2: enabling reminders claims only the in-app reminder (no scheduled/OS alert)', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.requestNotifications(true);
+  const texts = toastTexts(env).join(' | ');
+  assert.ok(texts.includes('داخل التطبيق'), 'toast=' + texts);
+  assert.ok(!texts.includes('عند دخول وقت الأذكار'), 'toast still promises an alert at azkar time: ' + texts);
+  assert.ok(html.includes('التذكير داخل التطبيق'), 'settings label should name the in-app reminder');
+  assert.ok(!html.includes('عند دخول وقت الأذكار'));
+});
+
+await test('H3: README exists with accurate run and test instructions', async () => {
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes('index.html'));
+  assert.ok(readme.includes('No build step'));
+  assert.ok(readme.includes('python3 -m http.server'));
+  assert.ok(readme.includes('node tests/ember-fixes.mjs'));
+  assert.ok(readme.toLowerCase().includes('in-app'));
+});
+
+await test('H4: clean checkout is one self-contained file (no local/external script refs)', async () => {
+  assert.ok(!/<script[^>]+src=/.test(html));
+  const localRefs = [...html.matchAll(/(?:src|href)="(?!https?:|data:|#)([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(localRefs, []);
+  assert.ok(!/Notification\.requestPermission|new Notification\(|serviceWorker/.test(html));
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 failures.forEach(f => console.log('FAILED:', f));
 process.exit(failures.length ? 1 : 0);
