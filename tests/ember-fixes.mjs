@@ -1,0 +1,355 @@
+// Dependency-free pinning tests for the Ember perfecting pass fixes in ../index.html.
+// No prior test harness existed in this repo; this file uses only Node built-ins.
+// Run from the Azkar/ directory:  node tests/ember-fixes.mjs
+// Loads the real inline <script> in a vm context with DOM/storage stubs.
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const scriptSrc = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try { await fn(); passed++; console.log(`ok - ${name}`); }
+  catch (e) { failures.push(`${name}: ${e.message}`); console.log(`FAIL - ${name}: ${e.message}`); }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function makeEl(id = '') {
+  const classes = new Set();
+  const el = {
+    id,
+    children: [],
+    style: { setProperty() {} },
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    checked: false,
+    className: '',
+    inert: false,
+    _attrs: {},
+    _listeners: {},
+    classList: {
+      add: c => classes.add(c),
+      remove: c => classes.delete(c),
+      toggle: c => (classes.has(c) ? classes.delete(c) : classes.add(c)),
+      contains: c => classes.has(c),
+    },
+    setAttribute(k, v) { this._attrs[k] = v; },
+    getAttribute(k) { return this._attrs[k] ?? null; },
+    addEventListener(ev, fn) { (this._listeners[ev] ??= []).push(fn); },
+    appendChild(ch) { this.children.push(ch); return ch; },
+    remove() {},
+    focus() {},
+    getBoundingClientRect() { return { top: 0 }; },
+    click() { (this._listeners.click || []).forEach(f => f({})); },
+  };
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._html ?? ''; },
+    set(v) { this._html = v; if (v === '') this.children = []; },
+  });
+  return el;
+}
+
+function makeEnv(opts = {}) {
+  const store = new Map(Object.entries(opts.storage || {}));
+  const explosive = !!opts.explosiveStorage;
+  const localStorage = {
+    get length() { if (explosive) throw new Error('storage blocked'); return store.size; },
+    key(i) { if (explosive) throw new Error('storage blocked'); return [...store.keys()][i] ?? null; },
+    getItem(k) { if (explosive) throw new Error('storage blocked'); return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { if (explosive) throw new Error('storage blocked'); store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); },
+  };
+
+  const els = new Map();
+  const getEl = id => {
+    if (!els.has(id)) {
+      const el = makeEl(id);
+      if (id === 'search-panel' || id === 'azkar-completion') el.classList.add('hidden');
+      els.set(id, el);
+    }
+    return els.get(id);
+  };
+  const navStubs = ['morning', 'evening', 'sleep', 'openMenu'].map(name => {
+    const el = makeEl('nav-' + name);
+    el.onclickAttr = name === 'openMenu' ? 'openMenu()' : `switchTab('${name}')`;
+    return el;
+  });
+  const docListeners = {};
+  const documentStub = {
+    body: makeEl('body'),
+    getElementById: getEl,
+    createElement: () => makeEl('created'),
+    querySelectorAll: sel => (sel === '.nav-item' ? navStubs : []),
+    querySelector(sel) {
+      if (sel.includes('azkar-item')) {
+        return getEl('azkar-list').children.find(c => !/(^|\s)(done|skipped)(\s|$)/.test(c.className)) || null;
+      }
+      const m = sel.match(/onclick\*="([^"]+)"/);
+      if (m) return navStubs.find(n => n.onclickAttr.includes(m[1])) || null;
+      return null;
+    },
+    addEventListener(ev, fn) { (docListeners[ev] ??= []).push(fn); },
+  };
+  documentStub.body._attrs['data-tod'] = 'morning';
+
+  const vibrateCalls = [];
+  const sandbox = {
+    console,
+    document: documentStub,
+    localStorage,
+    navigator: opts.navigator ?? { vibrate: v => vibrateCalls.push(v) },
+    setTimeout, clearTimeout,
+    setInterval: () => 0,
+    scrollY: 0,
+    addEventListener(ev, fn) { (this._winListeners ??= {})[ev] = fn; },
+    scrollTo() {},
+  };
+  sandbox.window = sandbox;
+  if (opts.DateClass) sandbox.Date = opts.DateClass;
+  vm.createContext(sandbox);
+  vm.runInContext(scriptSrc, sandbox, { filename: 'inline-script.js' });
+  const fireDOMContentLoaded = () => (docListeners.DOMContentLoaded || []).forEach(f => f());
+  const ev = code => vm.runInContext(code, sandbox);
+  return { sandbox, store, els, getEl, navStubs, docListeners, fireDOMContentLoaded, ev, vibrateCalls, localStorage };
+}
+
+// ---------- T1: corrupt / partial storage must not kill load ----------
+await test('corrupt storage falls back to defaults (no crash)', async () => {
+  const env = makeEnv({ storage: {
+    azkar_settings: 'not json',
+    azkar_stats: '{"streak":"x","totalCompleted":-5}',
+    azkar_favs: '{"a":1}',
+  }});
+  assert.equal(env.ev('appSettings.showTranslation'), true);
+  assert.equal(env.ev('stats.streak'), 0);
+  assert.equal(env.ev('stats.totalCompleted'), 0);
+  assert.equal(env.ev('favorites.size'), 0);
+  env.fireDOMContentLoaded(); // must not throw
+});
+
+await test('partial settings keep defaults for missing keys', async () => {
+  const env = makeEnv({ storage: { azkar_settings: '{"showTashkeel":false}' } });
+  assert.equal(env.ev('appSettings.showTashkeel'), false);
+  assert.equal(env.ev('appSettings.showTranslation'), true);
+  assert.equal(env.ev('appSettings.enableHaptics'), true);
+});
+
+// ---------- T2: cleanup removes ALL adjacent stale keys ----------
+await test('cleanupOldProgress removes every stale key (adjacent included)', async () => {
+  const today = new Date().toDateString();
+  const env = makeEnv({ storage: {
+    'progress_morning_Mon Jan 01 2024': '{}',
+    'progress_evening_Tue Jan 02 2024': '{}',
+    'progress_sleep_Wed Jan 03 2024': '{}',
+    [`progress_morning_${today}`]: '{}',
+    azkar_favs: '[]',
+  }});
+  env.sandbox.cleanupOldProgress();
+  assert.deepEqual([...env.store.keys()].sort(), ['azkar_favs', `progress_morning_${today}`].sort());
+});
+
+// ---------- T3: tashkeel stripping incl. Quranic marks + alef wasla ----------
+await test('removeTashkeel strips harakat, Quranic marks, folds wasla', async () => {
+  const env = makeEnv();
+  const out = env.sandbox.removeTashkeel('قُلۡ هُوَ ٱللَّهُ أَحَدٌ ۢ');
+  assert.equal(out, 'قل هو الله أحد ');
+});
+
+// ---------- T4: plain search matches vocalized text; badge keeps original number ----------
+await test('search without tashkeel matches; numbering preserved', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.ev(`currentSearchQuery = 'بسم الله الذي لا يضر'`);
+  env.sandbox.renderAzkar('morning');
+  const kids = env.getEl('azkar-list').children;
+  assert.equal(kids.length, 1);
+  assert.ok(kids[0].innerHTML.includes('zikr-badge">10<'), 'badge should be original #10, got: ' + kids[0].innerHTML.slice(0, 200));
+});
+
+await test('search matches reference text', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.ev(`currentSearchQuery = 'البقرة'`);
+  env.sandbox.renderAzkar('morning');
+  assert.equal(env.getEl('azkar-list').children.length, 1);
+});
+
+// ---------- T5: switchTab clears search input; nav fallback for menu cats ----------
+await test('switchTab clears stale search input and activates menu nav', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.getEl('azkar-search').value = 'stale query';
+  env.ev(`currentSearchQuery = 'stale query'`);
+  env.sandbox.switchTab('evening');
+  assert.equal(env.getEl('azkar-search').value, '');
+  assert.equal(env.ev('currentSearchQuery'), '');
+  env.sandbox.switchTab('favorites');
+  const menuNav = env.navStubs.find(n => n.onclickAttr.includes('openMenu'));
+  assert.equal(menuNav.classList.contains('active'), true);
+  env.sandbox.switchTab('morning');
+  const morningNav = env.navStubs.find(n => n.onclickAttr.includes('morning'));
+  assert.equal(morningNav.classList.contains('active'), true);
+  assert.equal(menuNav.classList.contains('active'), false);
+  await sleep(80); // let scroll-restore timers run
+});
+
+// ---------- T6: streak restart at 1 after gap; consecutive +1; DST-safe calendar diff ----------
+await test('streak: gap restarts at 1 (not 0), consecutive day increments', async () => {
+  const env = makeEnv();
+  const d = new Date(); const threeAgo = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 3);
+  env.ev(`stats = { streak: 5, lastDate: ${JSON.stringify(threeAgo.toDateString())}, totalCompleted: 0, todayCompleted: 0, todayDate: null }`);
+  env.sandbox.checkAndUpdateStreak();
+  assert.equal(env.ev('stats.streak'), 1);
+  const y = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  env.ev(`stats = { streak: 3, lastDate: ${JSON.stringify(y.toDateString())}, totalCompleted: 0, todayCompleted: 0, todayDate: null }`);
+  env.sandbox.checkAndUpdateStreak();
+  assert.equal(env.ev('stats.streak'), 4);
+});
+
+await test('streak: day after 25h fall-back day still counts as consecutive', async () => {
+  const RealDate = Date;
+  const fixed = new RealDate(2025, 10, 3, 12, 0, 0); // Nov 3 2025 (US fall-back was Nov 2)
+  class FakeDate extends RealDate {
+    constructor(...a) { super(...(a.length ? a : [fixed.getTime()])); }
+    static now() { return fixed.getTime(); }
+  }
+  const env = makeEnv({ DateClass: FakeDate });
+  const lastDate = new RealDate(2025, 10, 2).toDateString();
+  env.ev(`stats = { streak: 2, lastDate: ${JSON.stringify(lastDate)}, totalCompleted: 0, todayCompleted: 0, todayDate: null }`);
+  env.sandbox.checkAndUpdateStreak();
+  assert.equal(env.ev('stats.streak'), 3);
+});
+
+// ---------- T7: stats count completions, not taps; undo symmetry ----------
+await test('stats: intermediate taps do not count, completion counts once, undo reverses', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  env.sandbox.tapZikr('m19', 100);
+  assert.equal(env.ev('stats.totalCompleted'), 0);
+  env.sandbox.tapZikr('m19', 2);
+  assert.equal(env.ev('stats.totalCompleted'), 0);
+  env.sandbox.tapZikr('m19', 1);
+  assert.equal(env.ev('stats.totalCompleted'), 1);
+  assert.equal(env.ev('stats.todayCompleted'), 1);
+  env.sandbox.undoZikr('m19');
+  assert.equal(env.ev('stats.totalCompleted'), 0);
+  assert.equal(env.ev('stats.todayCompleted'), 0);
+  env.sandbox.skipZikr('m19');
+  env.sandbox.undoZikr('m19'); // undoing a skip must not decrement
+  assert.equal(env.ev('stats.totalCompleted'), 0);
+  await sleep(200);
+});
+
+// ---------- T8: share clipboard honesty + by-id lookup ----------
+await test('share: clipboard success toasts copied, text is tashkeel-free', async () => {
+  let written = null;
+  const env = makeEnv({ navigator: { vibrate() {}, clipboard: { writeText: async t => { written = t; } } } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  assert.ok(written && written.startsWith('الله لا إله إلا هو'), 'written=' + written);
+  assert.ok(written.includes('[سورة البقرة: 255]'));
+  const toasts = env.getEl('toast-container').children;
+  assert.ok(toasts.some(t => t.innerHTML.includes('تم نسخ')));
+});
+
+await test('share: clipboard rejection toasts failure (no false success)', async () => {
+  const env = makeEnv({ navigator: { vibrate() {}, clipboard: { writeText: async () => { throw new Error('denied'); } } } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  const toasts = env.getEl('toast-container').children;
+  assert.ok(toasts.some(t => t.innerHTML.includes('تعذر نسخ')));
+  assert.ok(!toasts.some(t => t.innerHTML.includes('تم نسخ')));
+});
+
+await test('share: no clipboard API -> failure toast, no throw', async () => {
+  const env = makeEnv({ navigator: { vibrate() {} } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  const toasts = env.getEl('toast-container').children;
+  assert.ok(toasts.some(t => t.innerHTML.includes('تعذر نسخ')));
+});
+
+// ---------- T9: theme icons initial state ----------
+await test('theme icons: first-load dark shows sun, stored light shows moon', async () => {
+  const dark = makeEnv();
+  dark.fireDOMContentLoaded();
+  assert.equal(dark.getEl('icon-sun').style.display, 'block');
+  assert.equal(dark.getEl('icon-moon').style.display, 'none');
+  const light = makeEnv({ storage: { mizan_theme: 'light' } });
+  light.fireDOMContentLoaded();
+  assert.equal(light.getEl('icon-sun').style.display, 'none');
+  assert.equal(light.getEl('icon-moon').style.display, 'block');
+});
+
+// ---------- T10: sheets inert lifecycle + Escape ----------
+await test('sheets: inert when closed, Escape closes', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  assert.equal(env.getEl('menu-sheet').inert, false); // stub default; closeAllModals not yet called
+  env.sandbox.closeAllModals();
+  assert.equal(env.getEl('menu-sheet').inert, true);
+  assert.equal(env.getEl('stats-sheet').inert, true);
+  env.sandbox.openMenu();
+  assert.equal(env.getEl('menu-sheet').inert, false);
+  assert.equal(env.getEl('menu-sheet').classList.contains('active'), true);
+  const esc = (env.docListeners.keydown || []).find(f => f.toString().includes('Escape'));
+  assert.ok(esc, 'Escape handler registered');
+  esc({ key: 'Escape' });
+  assert.equal(env.getEl('menu-sheet').classList.contains('active'), false);
+  assert.equal(env.getEl('menu-sheet').inert, true);
+});
+
+// ---------- T11: scroll debounce saves under category at scroll time ----------
+await test('scroll save uses category captured at scroll time', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const handler = env.sandbox._winListeners.scroll;
+  assert.ok(handler, 'scroll handler registered');
+  env.sandbox.scrollY = 321;
+  handler();
+  env.ev(`azkarCurrentCat = 'evening'`);
+  await sleep(180);
+  assert.equal(env.store.get('azkar_scroll_morning'), '321');
+  assert.equal(env.store.has('azkar_scroll_evening'), false);
+});
+
+// ---------- T12: favorites skip does not fire finish_all haptic ----------
+await test('favorites: skipping last item does not fire finish_all pattern', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.ev(`favorites = new Set(['m0'])`);
+  env.sandbox.switchTab('favorites');
+  env.sandbox.skipZikr('m0');
+  const finishAll = [80, 40, 80, 40, 200, 40, 400];
+  assert.ok(!env.vibrateCalls.some(c => JSON.stringify(c) === JSON.stringify(finishAll)),
+    'vibrate calls: ' + JSON.stringify(env.vibrateCalls));
+  await sleep(200);
+});
+
+// ---------- T13: exploded storage still initializes ----------
+await test('blocked storage: load + DOMContentLoaded init do not throw', async () => {
+  const env = makeEnv({ explosiveStorage: true });
+  env.fireDOMContentLoaded();
+  await sleep(80);
+  assert.ok(env.getEl('azkar-list').children.length > 0, 'morning list rendered');
+});
+
+// ---------- T14: static pins ----------
+await test('static: favicon, inert sheets, keyboard cards, no backtick-share', async () => {
+  assert.ok(html.includes('rel="icon"'));
+  assert.equal((html.match(/class="bottom-sheet"[^>]*\binert\b/g) || []).length, 2);
+  assert.equal((html.match(/class="menu-card" tabindex="0" role="button"/g) || []).length, 5);
+  assert.ok(!html.includes('shareZikr(`'));
+  assert.ok(html.includes(`shareZikrById('${'${z.id}'}')`) || html.includes("shareZikrById('"));
+  assert.equal((html.match(/aria-label=/g) || []).length >= 2, true);
+});
+
+console.log(`\n${passed} passed, ${failures.length} failed`);
+failures.forEach(f => console.log('FAILED:', f));
+process.exit(failures.length ? 1 : 0);
