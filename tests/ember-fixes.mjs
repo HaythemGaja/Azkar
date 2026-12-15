@@ -16,6 +16,14 @@ async function test(name, fn) {
   catch (e) { failures.push(`${name}: ${e.message}`); console.log(`FAIL - ${name}: ${e.message}`); }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Toast text lives in a span child (textContent) after the second-pass fix;
+// fall back to innerHTML so the same assertion reads the pre-fix toasts too.
+function toastTexts(env) {
+  return env.getEl('toast-container').children.map(t => {
+    const span = (t.children || []).find(c => c.textContent);
+    return span ? span.textContent : t.innerHTML;
+  });
+}
 
 function makeEl(id = '') {
   const classes = new Set();
@@ -253,25 +261,22 @@ await test('share: clipboard success toasts copied, text is tashkeel-free', asyn
   await env.sandbox.shareZikrById('m0');
   assert.ok(written && written.startsWith('الله لا إله إلا هو'), 'written=' + written);
   assert.ok(written.includes('[سورة البقرة: 255]'));
-  const toasts = env.getEl('toast-container').children;
-  assert.ok(toasts.some(t => t.innerHTML.includes('تم نسخ')));
+  assert.ok(toastTexts(env).some(t => t.includes('تم نسخ')));
 });
 
 await test('share: clipboard rejection toasts failure (no false success)', async () => {
   const env = makeEnv({ navigator: { vibrate() {}, clipboard: { writeText: async () => { throw new Error('denied'); } } } });
   env.fireDOMContentLoaded();
   await env.sandbox.shareZikrById('m0');
-  const toasts = env.getEl('toast-container').children;
-  assert.ok(toasts.some(t => t.innerHTML.includes('تعذر نسخ')));
-  assert.ok(!toasts.some(t => t.innerHTML.includes('تم نسخ')));
+  assert.ok(toastTexts(env).some(t => t.includes('تعذر نسخ')));
+  assert.ok(!toastTexts(env).some(t => t.includes('تم نسخ')));
 });
 
 await test('share: no clipboard API -> failure toast, no throw', async () => {
   const env = makeEnv({ navigator: { vibrate() {} } });
   env.fireDOMContentLoaded();
   await env.sandbox.shareZikrById('m0');
-  const toasts = env.getEl('toast-container').children;
-  assert.ok(toasts.some(t => t.innerHTML.includes('تعذر نسخ')));
+  assert.ok(toastTexts(env).some(t => t.includes('تعذر نسخ')));
 });
 
 // ---------- T9: theme icons initial state ----------
@@ -348,6 +353,211 @@ await test('static: favicon, inert sheets, keyboard cards, no backtick-share', a
   assert.ok(!html.includes('shareZikr(`'));
   assert.ok(html.includes(`shareZikrById('${'${z.id}'}')`) || html.includes("shareZikrById('"));
   assert.equal((html.match(/aria-label=/g) || []).length >= 2, true);
+});
+
+// ---------- Second pass (G-series) ----------
+await test('G1: wrong-type stored settings/stats/favs sanitized to defaults', async () => {
+  const env = makeEnv({ storage: {
+    azkar_settings: '{"showTranslation":"no","showTashkeel":0,"enableHaptics":false}',
+    azkar_stats: '{"streak":2.7,"totalCompleted":3.9,"todayCompleted":-1,"lastDate":{},"todayDate":42}',
+    azkar_favs: '["m0",7,null,"m1"]',
+  }});
+  assert.equal(env.ev('appSettings.showTranslation'), true);
+  assert.equal(env.ev('appSettings.showTashkeel'), true);
+  assert.equal(env.ev('appSettings.enableHaptics'), false);
+  assert.equal(env.ev('stats.streak'), 2);
+  assert.equal(env.ev('stats.totalCompleted'), 3);
+  assert.equal(env.ev('stats.todayCompleted'), 0);
+  assert.equal(env.ev('stats.lastDate'), null);
+  assert.equal(env.ev('stats.todayDate'), null);
+  assert.equal(env.ev('favorites.has("m0")'), true);
+  assert.equal(env.ev('favorites.size'), 2);
+});
+
+await test('G1b: non-object stored settings fall back wholly', async () => {
+  const env = makeEnv({ storage: { azkar_settings: '"hello"', azkar_stats: '[1,2]' } });
+  assert.equal(env.ev('appSettings.showTranslation'), true);
+  assert.equal(env.ev('stats.streak'), 0);
+});
+
+await test('G2: corrupt progress types dropped/clamped; tap still works', async () => {
+  const today = new Date().toDateString();
+  const env = makeEnv({ storage: { [`progress_morning_${today}`]: '5' } });
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  env.sandbox.tapZikr('m0', 1);
+  assert.equal(env.ev(`loadProgress('morning').m0`), 0);
+  const env2 = makeEnv({ storage: { [`progress_morning_${today}`]: '{"m0":"x","m1":-3,"m2":2.7,"m3":99,"m4":"skip"}' } });
+  assert.equal(JSON.stringify(env2.ev(`loadProgress('morning')`)), JSON.stringify({ m2: 2, m3: 3, m4: 'skip' }));
+});
+
+await test('G3: font size clamped on init; repeated steps stay clean decimals', async () => {
+  for (const [stored, expect] of [['0.1', '0.9rem'], ['99', '2.5rem'], ['abc', '1.2rem']]) {
+    const env = makeEnv({ storage: { mizan_font_size: stored } });
+    const props = {};
+    env.sandbox.document.body.style.setProperty = (k, v) => { props[k] = v; };
+    env.fireDOMContentLoaded();
+    assert.equal(props['--font-size-azkar'], expect, stored);
+  }
+  const env = makeEnv();
+  for (let i = 0; i < 3; i++) env.sandbox.updateFontSize(0.1);
+  assert.equal(env.store.get('mizan_font_size'), '1.5');
+});
+
+await test('G4: SVG colors via style var() not presentation attributes', async () => {
+  assert.ok(!html.includes('stop-color="var('));
+  assert.ok(!html.includes('stroke="var('));
+  const env = makeEnv({ storage: { azkar_favs: '["m0"]' } });
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('favorites');
+  const kid = env.getEl('azkar-list').children[0];
+  assert.ok(kid.innerHTML.includes('style="fill:var(--gold);stroke:var(--gold)"'), kid.innerHTML.slice(0, 300));
+  assert.ok(!kid.innerHTML.includes('fill="var('));
+});
+
+await test('G5: toast role=status, message as text not HTML', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.showToast('<b>نص</b>');
+  const toast = env.getEl('toast-container').children[0];
+  assert.equal(toast._attrs.role, 'status');
+  const span = toast.children.find(c => c.textContent);
+  assert.equal(span.textContent, '<b>نص</b>');
+  assert.ok(!toast.innerHTML.includes('<b>نص</b>'));
+  assert.ok(toast.innerHTML.includes('style="stroke:var(--emerald)"'));
+});
+
+await test('G6: non-abort share failure falls back to clipboard', async () => {
+  let written = null;
+  const env = makeEnv({ navigator: { vibrate() {}, share: async () => { throw new TypeError('not allowed'); }, clipboard: { writeText: async t => { written = t; } } } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  assert.ok(written && written.startsWith('الله لا إله إلا هو'), 'written=' + written);
+  assert.ok(toastTexts(env).some(t => t.includes('تم نسخ')));
+});
+
+await test('G6b: share failure without clipboard toasts failure (not silent)', async () => {
+  const env = makeEnv({ navigator: { vibrate() {}, share: async () => { throw new Error('boom'); } } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  assert.ok(toastTexts(env).some(t => t.includes('تعذر نسخ')));
+});
+
+await test('G6c: share abort stays silent, clipboard untouched', async () => {
+  let written = null;
+  const err = new Error('cancelled'); err.name = 'AbortError';
+  const env = makeEnv({ navigator: { vibrate() {}, share: async () => { throw err; }, clipboard: { writeText: async t => { written = t; } } } });
+  env.fireDOMContentLoaded();
+  await env.sandbox.shareZikrById('m0');
+  assert.equal(written, null);
+  assert.equal(toastTexts(env).length, 0);
+});
+
+await test('G7: Escape cancels pending stats-open; openMenu closes stats sheet', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.openStats();
+  env.sandbox.closeAllModals();
+  await sleep(180);
+  assert.equal(env.getEl('stats-sheet').classList.contains('active'), false);
+  env.sandbox.openStats();
+  await sleep(180);
+  assert.equal(env.getEl('stats-sheet').classList.contains('active'), true);
+  env.sandbox.openMenu();
+  assert.equal(env.getEl('stats-sheet').classList.contains('active'), false);
+  assert.equal(env.getEl('menu-sheet').classList.contains('active'), true);
+});
+
+await test('G8: stale tab scroll-restore does not fire after switching away', async () => {
+  const env = makeEnv({ storage: { azkar_scroll_evening: '777' } });
+  env.fireDOMContentLoaded();
+  const calls = [];
+  env.sandbox.scrollTo = o => calls.push(o);
+  env.sandbox.switchTab('evening');
+  env.sandbox.switchTab('sleep');
+  await sleep(120);
+  assert.ok(!calls.some(c => c.top === 777), JSON.stringify(calls));
+  assert.ok(calls.some(c => c.top === 0), JSON.stringify(calls));
+});
+
+await test('G8b: auto-scroll to next item cancelled by tab switch', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const calls = [];
+  env.sandbox.scrollTo = o => calls.push(o);
+  env.sandbox.tapZikr('m0', 1);
+  env.sandbox.switchTab('evening');
+  await sleep(250);
+  assert.ok(!calls.some(c => c.behavior === 'smooth'), JSON.stringify(calls));
+});
+
+await test('G9: reset cancels pending scroll save; done-item stats reversed', async () => {
+  const today = new Date().toDateString();
+  const env = makeEnv({ storage: { [`progress_morning_${today}`]: '{"m0":0,"m1":"skip"}' } });
+  env.fireDOMContentLoaded();
+  env.sandbox.confirm = () => true;
+  env.ev(`stats = { streak: 1, lastDate: ${JSON.stringify(today)}, totalCompleted: 5, todayCompleted: 2, todayDate: ${JSON.stringify(today)} }`);
+  env.sandbox.switchTab('morning');
+  const handler = env.sandbox._winListeners.scroll;
+  env.sandbox.scrollY = 432;
+  handler();
+  env.sandbox.resetAzkar('morning');
+  await sleep(180);
+  assert.equal(env.store.has('azkar_scroll_morning'), false);
+  assert.equal(env.ev('stats.totalCompleted'), 4);
+  assert.equal(env.ev('stats.todayCompleted'), 1);
+  assert.equal(env.store.has(`progress_morning_${today}`), false);
+});
+
+await test('G10: blocked-storage writes do not abort UI updates', async () => {
+  const env = makeEnv({ explosiveStorage: true });
+  env.fireDOMContentLoaded();
+  env.sandbox.toggleFav('m0');
+  assert.equal(env.ev('favorites.has("m0")'), true);
+  env.sandbox.toggleSetting('showTashkeel', false);
+  assert.equal(env.ev('appSettings.showTashkeel'), false);
+  assert.ok(env.getEl('azkar-list').children.length > 0);
+  env.sandbox.saveStats();
+  env.sandbox.updateFontSize(0.1);
+  env.getEl('theme-toggle').click();
+  assert.equal(env.getEl('icon-sun').style.display, 'none');
+  assert.equal(env.getEl('icon-moon').style.display, 'block');
+});
+
+await test('G11: progress pill reflects whole category while searching', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  env.ev(`currentSearchQuery = 'البقرة'`);
+  env.sandbox.renderAzkar('morning');
+  assert.equal(env.getEl('azkar-list').children.length, 1);
+  assert.equal(env.getEl('azkar-prog-total').textContent, 21);
+});
+
+await test('G12/G15: tatweel stripped; search folds hamza variants and spacing', async () => {
+  const env = makeEnv();
+  assert.equal(env.sandbox.removeTashkeel('اللــه'), 'الله');
+  env.fireDOMContentLoaded();
+  env.ev(`currentSearchQuery = 'ابراهيم'`);
+  env.sandbox.renderAzkar('morning');
+  assert.equal(env.getEl('azkar-list').children.length, 1);
+  env.ev(`currentSearchQuery = 'بسم  الله'`);
+  env.sandbox.renderAzkar('morning');
+  assert.equal(env.getEl('azkar-list').children.length, 1);
+});
+
+await test('G13: icon-only buttons labelled; toggle focus visible', async () => {
+  assert.ok(html.includes('aria-label="المظهر"'));
+  assert.ok(html.includes('aria-label="إعادة تعيين"'));
+  assert.ok(html.includes(':focus-visible'));
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const kid = env.getEl('azkar-list').children[0];
+  assert.ok(kid.innerHTML.includes('aria-label="مشاركة"'), kid.innerHTML.slice(0, 300));
+  assert.ok(kid.innerHTML.includes('aria-label="المفضلة"'));
+  assert.ok(kid.innerHTML.includes('aria-label="تخطي"'));
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

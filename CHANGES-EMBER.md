@@ -183,3 +183,205 @@ per fix above).
 - There is no build to run: nothing to compile (single static HTML
   file), so "build passes" means the syntax, serve, and harness checks
   above — nothing more is claimed.
+
+---
+
+# Second fresh-eyes pass (appended; first-pass F1–F13 above were not redone)
+
+Scope: `index.html` re-read in full as it stood after the first pass
+(1,064 lines), plus `tests/ember-fixes.mjs`. Baseline first: the
+first-pass harness still passed **19 passed, 0 failed** before any
+second-pass edit. New pinning tests were added and run against the
+unfixed file first (authentic failures observed, see Tests), then the
+fixes below were applied.
+
+Removals: **none.** No rows, content, or layout were removed or changed.
+Row order is unchanged. No data values were edited.
+
+## Fixes applied (smallest correct change each)
+
+- **G1 — Stored settings/stats/favorites type confusion survived F2.**
+  F2 merged defaults but kept wrong-typed stored values: a string
+  `"no"` for `showTranslation` stayed truthy-string, fractional counters
+  like `2.7` passed the finite check and rendered as-is, an object
+  `lastDate` produced `Invalid Date` → `diffDays = NaN` in the streak
+  check, and non-string favorite ids were kept forever. Stored
+  settings/stats that are not plain objects now fall back wholly;
+  boolean settings with non-boolean stored values revert to defaults;
+  counters are floored; `lastDate`/`todayDate` must be `null` or a
+  parseable date string; favorites keep strings only.
+- **G2 — Valid-JSON, wrong-type progress silently killed taps.**
+  `loadProgress` only guarded `JSON.parse` errors. A stored `5` or
+  `[...]` was returned as-is; assigning `p[id]` on a number primitive is
+  a silent no-op in sloppy mode, so every tap appeared dead and nothing
+  ever healed it. Per-value garbage (`"x"`, `-3`, `2.7`, `99` on a
+  3-count item) rendered as literal broken counts. `loadProgress` now
+  requires a plain object and keeps only `'skip'` or finite numbers ≥ 0,
+  floored and clamped to the item's count.
+- **G3 — Font size init never clamped; steps accumulated float error.**
+  `initSettingsUI` applied the stored value raw (`0.1` → `0.1rem`,
+  `99` → `99rem`) while only `updateFontSize` clamped, and repeated
+  ±0.1 steps stored values like `1.3000000000000003`. Init now clamps to
+  [0.9, 2.5] like the stepper, and both paths round to one decimal.
+- **G4 — `var()` in SVG presentation attributes never resolves.**
+  Browsers do not resolve CSS variables in presentation attributes, so
+  `stroke="var(--emerald)"` (toast icon), `stop-color="var(--…)"`
+  (completion checkmark gradient), and the favorite star's
+  `fill="var(--gold)"`/`stroke="var(--gold)"` (injected by template)
+  fell back to default black/auto instead of the theme colors. All
+  three now use `style="…:var(--…)"`, which resolves everywhere. No
+  geometry or layout change; only the intended colors now render.
+- **G5 — Toast message was interpolated into `innerHTML`; toasts were
+  silent to screen readers.** `showToast` built
+  `` `<span>${message}</span>` `` as HTML (safe only because every
+  caller passes a constant today) and had no live region. The message
+  is now a `span` filled via `textContent`, and the toast carries
+  `role="status"`. The three first-pass share tests were updated to
+  read the span text (intent unchanged; see Tests note).
+- **G6 — Non-abort share-sheet failure was silent.** F7 made the
+  clipboard branch honest, but when `navigator.share` existed and
+  rejected with anything except `AbortError` (e.g. `TypeError` when
+  share is disallowed), the tap produced only a `console.error` — no
+  clipboard fallback, no toast. Share rejection now falls through to
+  the clipboard attempt and then the failure toast; `AbortError` still
+  returns silently (pinned by G6c, which passes before and after).
+- **G7 — Stats sheet could open after Escape; sheets could stack.**
+  `openStats` deferred opening by 100 ms, but `closeAllModals` did not
+  cancel that timer, so Escape inside the window was overruled 100 ms
+  later. `openMenu` also never closed the stats sheet (asymmetric with
+  `openStats`). The pending timer is now stored and cleared in
+  `closeAllModals`, and `openMenu` closes other sheets first.
+- **G8 — Two delayed scroll actions fired in the wrong category.**
+  (a) `switchTab`'s 50 ms scroll-restore ran even after switching away
+  again, scrolling the new tab to the old tab's saved position.
+  (b) `scrollToNextUnfinished`'s 150 ms timer likewise scrolled
+  whatever category was current when it fired. Both now capture the
+  category at schedule time and no-op if it is no longer current (same
+  pattern as F11).
+- **G9 — Reset resurrected its scroll save and kept erased completions
+  in the stats.** `resetAzkar` removed `azkar_scroll_<cat>`, but a
+  scroll-save timeout scheduled up to 100 ms earlier still fired
+  afterwards and wrote the position back. It also left stats untouched,
+  breaking F5's invariant on this path: complete items, reset the
+  category, complete them again, and the same items counted twice
+  (undo decrements, reset did not). Reset now clears the pending
+  scroll-save timeout and decrements total/today counters by the number
+  of done items being wiped (skips were never counted and stay neutral;
+  the streak credit for today is not revoked, matching undo).
+- **G10 — Blocked-storage writes aborted half-finished UI updates.**
+  Several `setItem` calls sat before their UI work, so a throw (private
+  mode, quota) left partial state: the theme toggle flipped
+  `data-theme` but never swapped icons or the meta color; settings and
+  favorite toggles mutated in-memory state but never re-rendered. A
+  `safeSet` guard now covers those write sites (settings, favorites,
+  stats, font size, scroll save, theme). `saveProgress` and the reset
+  `removeItem` calls are deliberately still unguarded — see N11.
+- **G11 — Progress pill showed filtered-set totals while searching**
+  (the first pass noted this as "minor" and left it). Searching
+  `البقرة` in the morning showed `0/1` instead of `0/21`. The pill now
+  always reflects the whole category; the completion screen remains
+  suppressed during search, as before.
+- **G12 — Tatweel broke search and plain mode; hamza variants and
+  spacing were not folded for matching.** `removeTashkeel` now also
+  strips U+0640 (tatweel, common in copied text; no shipped entry
+  contains it, so this fixes matching of pasted queries). Search
+  matching additionally folds `أإآ→ا`, `ؤ→و`, `ئ→ي`, `ى→ي`, `ة→ه` and
+  collapses whitespace on both sides (`normalizeForSearch`), so e.g.
+  `ابراهيم` matches `إبراهيم` (m11). Display text and shared text are
+  untouched — folding applies to matching only.
+- **G13 — Icon-only buttons had no accessible name beyond `title`;
+  settings toggles had no visible keyboard focus.** The theme toggle,
+  header reset, and the rendered share/favorite/skip buttons now carry
+  `aria-label`, and `.toggle-switch input:focus-visible + .slider`
+  draws a gold outline (the input itself is 0×0 transparent, so focus
+  was previously invisible). No visual change when not focused.
+
+## Found, not fixed (with mechanism)
+
+First-pass N1–N10 stand unchanged and were not redone (cosmetic
+notifications toggle, no PWA offline support, trivially earnable
+streaks, per-category favorites/progress isolation, content gaps, dead
+CSS, pinch-zoom disabled, no automatic theme rollover on its own,
+unguarded interaction writes in part, first-paint flash). New items:
+
+- **N11 — `saveProgress` and reset `removeItem` remain unguarded, on
+  purpose (narrows N9).** Progress is re-read from storage on every
+  render/tap, unlike settings/stats/favorites which live in variables.
+  Guarding `saveProgress` would let a tap count stats and fire haptics
+  while the progress write silently vanished, then double-count on the
+  next tap; unguarded, the tap fails consistently with nothing applied.
+  Same reasoning for the reset removals. A correct fix needs an
+  in-memory progress cache — a redesign beyond this pass.
+- **N12 — Day rollover while the page stays open.** Progress keys embed
+  `toDateString()` evaluated at render time, and `cleanupOldProgress`
+  runs only at load, so a page left open past midnight keeps showing
+  yesterday's progress until reload, and the streak is only ever
+  credited from the completion render. Stats self-correct on the next
+  completion tap (`todayDate` check). Needs a midnight watcher or
+  reload-on-date-change policy; not invented here.
+- **N13 — No `apple-touch-icon`.** iOS home-screen installs fall back
+  to a screenshot or generic glyph. A proper icon needs a PNG asset,
+  which is new content (see N2); the inline SVG favicon (F12) does not
+  serve iOS.
+- **N14 — Auto-scroll offset is a fixed 160 px.** With the search panel
+  open, the panel (~60 px under the top bar) can cover the scrolled-to
+  item's top. Visual only; unverified without a browser (see below).
+- **N15 — Toasts stack without a cap.** Repeated share taps or toggles
+  can pile up multiple 4-second toasts. Cosmetic; a cap would need a
+  queueing/dismiss policy, not invented here.
+- Restated from N4 with a second-pass consequence now handled partly
+  by G9: the same text completed in its home category and again from
+  Favorites counts twice, because progress namespaces are per category.
+  Reset now reverses each namespace symmetrically; merging namespaces
+  was judged out of scope (would orphan stored progress).
+
+## Restated clean (checked this pass, no defect)
+
+- Data re-verified by probe: 63 items (m21/e21/s7/w3/ap8/t3), all ids
+  unique, all counts positive integers, no `<`, `>`, or `&` in any text
+  field (so the `innerHTML` render sink has no live payload today).
+- No credentials, keys, or keystores anywhere in the tree (re-scanned).
+- The manifest data URI's double-encoding still decodes correctly
+  (first-pass finding stands). CRLF line endings preserved: the file
+  is still uniformly CRLF with zero bare LF lines.
+
+## Tests and verification (exact results)
+
+The harness `tests/ember-fixes.mjs` gained a `toastTexts` helper and
+17 second-pass tests (G1, G1b, G2, G3, G4, G5, G6, G6b, G6c, G7, G8,
+G8b, G9, G10, G11, G12/G15, G13), pinning every fix above. The three
+first-pass share tests now read toast text via the helper (span
+`textContent`, falling back to `innerHTML`): same assertions, new
+mechanism from G5. Observed sequence on this machine (Node v24.21.0):
+
+- Baseline before second-pass edits: **19 passed, 0 failed**.
+- Extended harness against the unfixed (post-first-pass) file, run
+  before any fix and re-run afterwards from a saved copy:
+  **21 passed, 15 failed** — the 15 failures are exactly the G-defect
+  pins; G1b and G6c are regression pins that pass on both files.
+- Fixed file: **`node tests/ember-fixes.mjs` (from `Azkar/`) →
+  36 passed, 0 failed**.
+- `node --check` on the extracted inline script: OK (1 script block).
+- Static serve check (Python `http.server` on localhost, fetched and
+  shut down in the same probe): `GET /index.html` → **200**, 81,883
+  bytes, title and script present.
+- Size after fixes: 1,115 lines (was 1,064; diff +91/−40 lines).
+  CRLF preserved throughout (0 bare LF).
+
+## Unverified, plainly
+
+- No browser was opened and no emulator started (per orders): layout,
+  RTL toggle motion, sheet transitions, safe-area rendering, and the
+  N14 offset question were **not** visually checked. The G4 color fix
+  is verified at the markup level (no `var()` presentation attributes
+  remain; star/toast/gradient now use `style=`) plus the established
+  browser behavior, not by pixels.
+- Real-device paths untested: haptics, `navigator.share`/Clipboard in
+  real browsers (harness stubs them, including rejection shapes),
+  PWA install, Hijri date output across browsers, and storage in real
+  private-browsing modes (harness uses a throwing stub only).
+- Google Fonts requires network access; offline fallback appearance
+  unverified.
+- There is still no build to run: nothing to compile (single static
+  HTML file), so "build passes" means the syntax, serve, and harness
+  checks above — nothing more is claimed.

@@ -253,6 +253,7 @@
         .settings-row { display: flex; justify-content: space-between; align-items: center; padding: 1.2rem 0; border-bottom: 1px solid var(--border); transition: border-color 0.8s; }
         .toggle-switch { position: relative; width: 48px; height: 26px; }
         .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-switch input:focus-visible + .slider { outline: 2px solid var(--gold); outline-offset: 2px; }
         .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: var(--surface-2); border-radius: 26px; transition: .4s; border: 1px solid var(--border); }
         .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 4px; bottom: 3px; background-color: white; border-radius: 50%; transition: .4s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
         input:checked + .slider { background: linear-gradient(90deg, var(--emerald), var(--em-light)); border-color: var(--emerald); }
@@ -300,7 +301,7 @@
 <!-- FIXED TOP BAR -->
 <header class="top-bar">
     <div class="tb-actions">
-        <button class="icon-btn" id="theme-toggle" title="المظهر">
+        <button class="icon-btn" id="theme-toggle" title="المظهر" aria-label="المظهر">
             <svg id="icon-sun" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
             <svg id="icon-moon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
@@ -337,7 +338,7 @@
                     <span id="azkar-prog-done">0</span>/<span id="azkar-prog-total">0</span>
                     <div class="azkar-prog-bar"><div id="azkar-prog-fill" class="azkar-prog-fill"></div></div>
                 </div>
-                <button class="tool-btn" onclick="resetAzkar(azkarCurrentCat)" title="إعادة تعيين" style="width: 36px; height: 36px; color: var(--danger); border-color: var(--danger-light); background: transparent;">
+                <button class="tool-btn" onclick="resetAzkar(azkarCurrentCat)" title="إعادة تعيين" aria-label="إعادة تعيين" style="width: 36px; height: 36px; color: var(--danger); border-color: var(--danger-light); background: transparent;">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
                 </button>
             </div>
@@ -347,7 +348,7 @@
 
         <div id="azkar-completion" class="azkar-completion hidden">
             <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="url(#success-grad)" stroke-width="2" style="margin:0 auto 1.5rem; filter: drop-shadow(0 4px 10px rgba(16,185,129,0.4));">
-                <defs><linearGradient id="success-grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="var(--em-light)" /><stop offset="100%" stop-color="var(--emerald)" /></linearGradient></defs>
+                <defs><linearGradient id="success-grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:var(--em-light)" /><stop offset="100%" style="stop-color:var(--emerald)" /></linearGradient></defs>
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>
             </svg>
             <h2 style="color:var(--emerald); margin-bottom:0.5rem; font-size: 1.8rem;">أتممت الأذكار!</h2>
@@ -546,18 +547,33 @@ function safeLoad(key, fallback) {
 function safeGet(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
 }
+function safeSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) {}
+}
 
-let appSettings = { showTranslation: true, showTashkeel: true, enableHaptics: true, notifications: false, ...(safeLoad('azkar_settings', {}) || {}) };
+const defaultSettings = { showTranslation: true, showTashkeel: true, enableHaptics: true, notifications: false };
+const storedSettings = safeLoad('azkar_settings', {});
+const storedSettingsObj = (storedSettings && typeof storedSettings === 'object' && !Array.isArray(storedSettings)) ? storedSettings : {};
+let appSettings = { ...defaultSettings, ...storedSettingsObj };
+for (const k of Object.keys(defaultSettings)) {
+    if (typeof appSettings[k] !== 'boolean') appSettings[k] = defaultSettings[k];
+}
 
-let stats = { streak: 0, lastDate: null, totalCompleted: 0, todayCompleted: 0, todayDate: null, ...(safeLoad('azkar_stats', {}) || {}) };
+const defaultStats = { streak: 0, lastDate: null, totalCompleted: 0, todayCompleted: 0, todayDate: null };
+const storedStats = safeLoad('azkar_stats', {});
+const storedStatsObj = (storedStats && typeof storedStats === 'object' && !Array.isArray(storedStats)) ? storedStats : {};
+let stats = { ...defaultStats, ...storedStatsObj };
 for (const k of ['streak', 'totalCompleted', 'todayCompleted']) {
-    if (!Number.isFinite(stats[k]) || stats[k] < 0) stats[k] = 0;
+    stats[k] = (Number.isFinite(stats[k]) && stats[k] >= 0) ? Math.floor(stats[k]) : 0;
+}
+for (const k of ['lastDate', 'todayDate']) {
+    if (stats[k] !== null && (typeof stats[k] !== 'string' || Number.isNaN(new Date(stats[k]).getTime()))) stats[k] = null;
 }
 
 let azkarCurrentCat = 'morning';
 let currentSearchQuery = '';
 const storedFavs = safeLoad('azkar_favs', []);
-let favorites = new Set(Array.isArray(storedFavs) ? storedFavs : []);
+let favorites = new Set(Array.isArray(storedFavs) ? storedFavs.filter(id => typeof id === 'string') : []);
 
 // Scroll Memory
 let scrollTimeout;
@@ -566,7 +582,7 @@ window.addEventListener('scroll', () => {
     const catAtScroll = azkarCurrentCat;
     clearTimeout(scrollTimeout);
     scrollTimeout = setTimeout(() => {
-        localStorage.setItem('azkar_scroll_' + catAtScroll, window.scrollY);
+        safeSet('azkar_scroll_' + catAtScroll, window.scrollY);
     }, 100);
 }, { passive: true });
 
@@ -588,7 +604,7 @@ function cleanupOldProgress() {
 // Settings
 function toggleSetting(key, value) {
     appSettings[key] = value;
-    localStorage.setItem('azkar_settings', JSON.stringify(appSettings));
+    safeSet('azkar_settings', JSON.stringify(appSettings));
     renderAzkar(azkarCurrentCat); 
 }
 
@@ -600,22 +616,24 @@ function initSettingsUI() {
     
     // Font
     let fs = parseFloat(safeGet('mizan_font_size')) || 1.2;
+    fs = Math.round(Math.max(0.9, Math.min(2.5, fs)) * 10) / 10;
     document.body.style.setProperty('--font-size-azkar', fs + 'rem');
 }
 
 function updateFontSize(change) {
     let fs = parseFloat(safeGet('mizan_font_size')) || 1.2;
-    fs = Math.max(0.9, Math.min(2.5, fs + change));
+    fs = Math.round(Math.max(0.9, Math.min(2.5, fs + change)) * 10) / 10;
     document.body.style.setProperty('--font-size-azkar', fs + 'rem');
-    localStorage.setItem('mizan_font_size', fs);
+    safeSet('mizan_font_size', fs);
 }
 
 // Modals
-function openMenu() { document.getElementById('main-overlay').classList.add('active'); const sheet = document.getElementById('menu-sheet'); sheet.classList.add('active'); sheet.inert = false; }
+let statsOpenTimer;
+function openMenu() { closeAllModals(); document.getElementById('main-overlay').classList.add('active'); const sheet = document.getElementById('menu-sheet'); sheet.classList.add('active'); sheet.inert = false; }
 function openStats() { 
     closeAllModals();
     updateStatsUI();
-    setTimeout(() => {
+    statsOpenTimer = setTimeout(() => {
         document.getElementById('main-overlay').classList.add('active'); 
         const sheet = document.getElementById('stats-sheet');
         sheet.classList.add('active'); 
@@ -623,6 +641,7 @@ function openStats() {
     }, 100);
 }
 function closeAllModals() {
+    clearTimeout(statsOpenTimer);
     document.getElementById('main-overlay').classList.remove('active');
     for (const id of ['menu-sheet', 'stats-sheet']) {
         const sheet = document.getElementById(id);
@@ -651,25 +670,29 @@ function updateClock() {
 
 // Tools (Share, Favorite, Haptics, Tashkeel)
 function removeTashkeel(text) {
-    return text.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/ٱ/g, 'ا');
+    return text.replace(/[\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/ٱ/g, 'ا');
+}
+// Search-only folding (hamza/alef variants, spacing): plain queries match vocalized text;
+// display and share text keep their original letters.
+function normalizeForSearch(text) {
+    return removeTashkeel(text).replace(/[أإآ]/g, 'ا').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
 }
 
 async function shareZikr(text, ref) {
     const clean = removeTashkeel(text);
     const shareText = `${clean}\n[${ref || 'حصن المسلم'}]`;
     if (navigator.share) {
-        try { await navigator.share({ title: 'ذكر', text: shareText }); }
-        catch (e) { if (!e || e.name !== 'AbortError') console.error(e); }
-    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { await navigator.share({ title: 'ذكر', text: shareText }); return; }
+        catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
         try {
             await navigator.clipboard.writeText(shareText);
             showToast('تم نسخ الذكر للحافظة!');
-        } catch (e) {
-            showToast('تعذر نسخ الذكر، حاول مرة أخرى.');
-        }
-    } else {
-        showToast('تعذر نسخ الذكر، حاول مرة أخرى.');
+            return;
+        } catch (e) {}
     }
+    showToast('تعذر نسخ الذكر، حاول مرة أخرى.');
 }
 
 function shareZikrById(id) {
@@ -680,7 +703,7 @@ function shareZikrById(id) {
 function toggleFav(id) {
     if (favorites.has(id)) favorites.delete(id);
     else favorites.add(id);
-    localStorage.setItem('azkar_favs', JSON.stringify([...favorites]));
+    safeSet('azkar_favs', JSON.stringify([...favorites]));
     renderAzkar(azkarCurrentCat); 
 }
 
@@ -705,7 +728,11 @@ function showToast(message) {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
     toast.className = 'toast';
-    toast.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg> <span>${message}</span>`;
+    toast.setAttribute('role', 'status');
+    toast.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" style="stroke:var(--emerald)" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>`;
+    const span = document.createElement('span');
+    span.textContent = message;
+    toast.appendChild(span);
     container.appendChild(toast);
     setTimeout(() => {
         toast.style.animation = 'fadeOut 0.4s ease forwards';
@@ -739,7 +766,7 @@ function checkAndUpdateStreak() {
     saveStats();
 }
 
-function saveStats() { localStorage.setItem('azkar_stats', JSON.stringify(stats)); }
+function saveStats() { safeSet('azkar_stats', JSON.stringify(stats)); }
 function updateStatsUI() {
     document.getElementById('stat-streak').textContent = stats.streak;
     document.getElementById('stat-total').textContent = stats.totalCompleted;
@@ -800,6 +827,7 @@ function switchTab(cat) {
     
     // Restore saved scroll position
     setTimeout(() => {
+        if (azkarCurrentCat !== cat) return;
         const savedScroll = safeGet('azkar_scroll_' + cat);
         if (savedScroll) {
             window.scrollTo({ top: parseInt(savedScroll), behavior: 'auto' });
@@ -810,7 +838,18 @@ function switchTab(cat) {
 }
 
 function loadProgress(cat) {
-    try { return JSON.parse(localStorage.getItem(`progress_${cat}_${new Date().toDateString()}`)) || {}; } catch { return {}; }
+    try {
+        const parsed = JSON.parse(localStorage.getItem(`progress_${cat}_${new Date().toDateString()}`));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const counts = {};
+        for (const z of getAllAzkarFlat()) counts[z.id] = z.count;
+        const clean = {};
+        for (const [id, v] of Object.entries(parsed)) {
+            if (v === 'skip') clean[id] = 'skip';
+            else if (Number.isFinite(v) && v >= 0) clean[id] = counts[id] !== undefined ? Math.min(Math.floor(v), counts[id]) : Math.floor(v);
+        }
+        return clean;
+    } catch { return {}; }
 }
 function saveProgress(cat, prog) {
     localStorage.setItem(`progress_${cat}_${new Date().toDateString()}`, JSON.stringify(prog));
@@ -821,13 +860,15 @@ function renderAzkar(cat) {
     const comp = document.getElementById('azkar-completion');
     let entries = getZikrData(cat).map((z, index) => ({ z, index }));
     let progress = loadProgress(cat);
+    const fullDoneCount = entries.filter(({ z }) => progress[z.id] === 0 || progress[z.id] === 'skip').length;
+    const fullTotal = entries.length;
 
     if (currentSearchQuery) {
-        const q = removeTashkeel(currentSearchQuery);
+        const q = normalizeForSearch(currentSearchQuery);
         entries = entries.filter(({ z }) =>
-            removeTashkeel(z.text).includes(q) ||
-            (z.virtue && removeTashkeel(z.virtue).includes(q)) ||
-            (z.ref && removeTashkeel(z.ref).includes(q)));
+            normalizeForSearch(z.text).includes(q) ||
+            (z.virtue && normalizeForSearch(z.virtue).includes(q)) ||
+            (z.ref && normalizeForSearch(z.ref).includes(q)));
     }
 
     const data = entries.map(({ z }) => z);
@@ -835,9 +876,9 @@ function renderAzkar(cat) {
     const doneCount = data.filter(z => progress[z.id] === 0 || progress[z.id] === 'skip').length;
     
     // Progress Bar UI
-    document.getElementById('azkar-prog-done').textContent = doneCount;
-    document.getElementById('azkar-prog-total').textContent = data.length;
-    document.getElementById('azkar-prog-fill').style.width = data.length ? `${(doneCount/data.length)*100}%` : '0';
+    document.getElementById('azkar-prog-done').textContent = fullDoneCount;
+    document.getElementById('azkar-prog-total').textContent = fullTotal;
+    document.getElementById('azkar-prog-fill').style.width = fullTotal ? `${(fullDoneCount/fullTotal)*100}%` : '0';
 
     if (doneCount === data.length && data.length > 0 && !currentSearchQuery && cat !== 'favorites') {
         list.innerHTML = ''; list.classList.add('hidden');
@@ -881,7 +922,7 @@ function renderAzkar(cat) {
             resetBtnRight = `<button class="tool-btn" style="width: auto; padding: 0 16px; color: var(--gold); border-color: var(--gold); font-family: 'Noto Naskh Arabic', serif; font-weight: bold;" onclick="undoZikr('${z.id}')">↺ إعادة</button>`;
         } else {
             // Standard action buttons
-            btnHTML = `<button class="azkar-skip-btn" onclick="skipZikr('${z.id}')">⏭</button>
+            btnHTML = `<button class="azkar-skip-btn" aria-label="تخطي" onclick="skipZikr('${z.id}')">⏭</button>
              <span style="font-family:'JetBrains Mono'; color:var(--text-3); min-width:30px; text-align:center; font-weight: bold;">${pVal}/${z.count}</span>
              <button class="azkar-count-btn" onclick="tapZikr('${z.id}', ${pVal})">${pVal > 1 ? '×'+pVal : '✓'}</button>`;
         }
@@ -894,8 +935,8 @@ function renderAzkar(cat) {
             <div class="zikr-header-actions">
                 <span class="zikr-badge">${index + 1}</span>
                 <div class="zikr-tools">
-                    <button class="tool-btn" onclick="shareZikrById('${z.id}')" title="مشاركة"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
-                    <button class="tool-btn" onclick="toggleFav('${z.id}')" title="مفضلة"><svg width="18" height="18" viewBox="0 0 24 24" fill="${starFill}" stroke="${starColor}" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
+                    <button class="tool-btn" onclick="shareZikrById('${z.id}')" title="مشاركة" aria-label="مشاركة"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+                    <button class="tool-btn" onclick="toggleFav('${z.id}')" title="مفضلة" aria-label="المفضلة"><svg width="18" height="18" viewBox="0 0 24 24" style="fill:${starFill};stroke:${starColor}" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
                 </div>
             </div>
             <div class="azkar-text">${displayText.replace(/\n/g, '<br>')}</div>
@@ -915,7 +956,9 @@ function renderAzkar(cat) {
 
 // Helper function to auto-scroll down to the next unread item
 function scrollToNextUnfinished() {
+    const catAtCall = azkarCurrentCat;
     setTimeout(() => {
+        if (azkarCurrentCat !== catAtCall) return;
         const next = document.querySelector('.azkar-item:not(.done):not(.skipped)');
         if (next) {
             // Calculate height accommodating the fixed top bar and padding
@@ -981,6 +1024,14 @@ window.undoZikr = function(id) {
 
 window.resetAzkar = function(cat) {
     if(confirm('هل أنت متأكد من إعادة تعيين جميع أذكار هذا القسم؟')) {
+        clearTimeout(scrollTimeout);
+        const prog = loadProgress(cat);
+        const doneCount = getZikrData(cat).filter(z => prog[z.id] === 0).length;
+        if (doneCount > 0) {
+            stats.totalCompleted = Math.max(0, stats.totalCompleted - doneCount);
+            if (stats.todayDate === new Date().toDateString()) stats.todayCompleted = Math.max(0, stats.todayCompleted - doneCount);
+            saveStats();
+        }
         localStorage.removeItem(`progress_${cat}_${new Date().toDateString()}`); 
         localStorage.removeItem('azkar_scroll_' + cat);
         renderAzkar(cat);
@@ -1014,7 +1065,7 @@ function updateThemeMeta(isLight, tod) {
 document.getElementById('theme-toggle').addEventListener('click', () => {
     const isLight = document.body.getAttribute('data-theme') !== 'light';
     document.body.setAttribute('data-theme', isLight ? 'light' : 'dark');
-    localStorage.setItem('mizan_theme', isLight ? 'light' : 'dark');
+    safeSet('mizan_theme', isLight ? 'light' : 'dark');
     
     document.getElementById('icon-sun').style.display = isLight ? 'none' : 'block';
     document.getElementById('icon-moon').style.display = isLight ? 'block' : 'none';
