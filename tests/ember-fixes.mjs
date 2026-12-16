@@ -47,6 +47,7 @@ function makeEl(id = '') {
     },
     setAttribute(k, v) { this._attrs[k] = v; },
     getAttribute(k) { return this._attrs[k] ?? null; },
+    removeAttribute(k) { delete this._attrs[k]; },
     addEventListener(ev, fn) { (this._listeners[ev] ??= []).push(fn); },
     appendChild(ch) { this.children.push(ch); return ch; },
     remove() {},
@@ -622,6 +623,100 @@ await test('H4: clean checkout is one self-contained file (no local/external scr
   const localRefs = [...html.matchAll(/(?:src|href)="(?!https?:|data:|#)([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(localRefs, []);
   assert.ok(!/Notification\.requestPermission|new Notification\(|serviceWorker/.test(html));
+});
+
+// ---------- Fourth pass (J-series: accessibility — unreachable/unlabelled controls) ----------
+await test('J1: settings checkboxes have accessible names matching their visible labels', async () => {
+  const expected = {
+    'set-trans': 'إظهار الترجمة (Translation)',
+    'set-tash': 'إظهار التشكيل',
+    'set-hap': 'الاهتزاز عند النقر (Haptics)',
+    'set-notif': 'التذكير داخل التطبيق',
+  };
+  for (const [id, label] of Object.entries(expected)) {
+    const line = html.split('\n').find(l => l.includes(`id="${id}"`)) || '';
+    assert.ok(line.includes(`aria-label="${label}"`), `${id} line lacks aria-label: ${line.trim()}`);
+  }
+});
+
+await test('J2: count button names its remaining/total; favourite button exposes pressed state', async () => {
+  const env = makeEnv({ storage: { azkar_favs: '["m0"]' } });
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const kids = env.getEl('azkar-list').children;
+  assert.ok(kids[0].innerHTML.includes('aria-label="المتبقي 1 من 1"'), kids[0].innerHTML.slice(0, 400));
+  assert.ok(kids[19].innerHTML.includes('aria-label="المتبقي 100 من 100"'), kids[19].innerHTML.slice(0, 400));
+  assert.ok(kids[0].innerHTML.includes('aria-pressed="true"'), 'm0 is favourited');
+  assert.ok(kids[1].innerHTML.includes('aria-pressed="false"'), 'm1 is not favourited');
+});
+
+await test('J3: nav exposes aria-current for the active tab (incl. menu fallback)', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  const byName = n => env.navStubs.find(s => s.onclickAttr.includes(n));
+  env.sandbox.switchTab('favorites');
+  assert.equal(byName('openMenu').getAttribute('aria-current'), 'true');
+  assert.equal(byName('morning').getAttribute('aria-current'), null);
+  env.sandbox.switchTab('evening');
+  assert.equal(byName('evening').getAttribute('aria-current'), 'true');
+  assert.equal(byName('openMenu').getAttribute('aria-current'), null);
+});
+
+await test('J4: search toggle exposes aria-expanded/aria-controls and flips state', async () => {
+  assert.ok(html.includes('aria-controls="search-panel"'));
+  assert.ok(/id="search-toggle"[^>]*aria-expanded="false"/.test(html));
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  const btn = env.getEl('search-toggle');
+  btn.click();
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  btn.click();
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  btn.click(); // reopen, then a tab switch closes the panel and must reset state
+  env.sandbox.switchTab('evening');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+});
+
+await test('J5: keyboard focus is restored to the replacement button after re-render (no steal otherwise)', async () => {
+  const env = makeEnv();
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const focusedTo = [];
+  env.sandbox.document.activeElement = { getAttribute: () => "tapZikr('m19', 100)" };
+  const origQS = env.sandbox.document.querySelector;
+  env.sandbox.document.querySelector = sel => {
+    if (sel.includes("tapZikr('m19'")) return { focus() { focusedTo.push(sel); } };
+    return origQS.call(env.sandbox.document, sel);
+  };
+  env.sandbox.tapZikr('m19', 100);
+  assert.equal(focusedTo.length, 1, 'replacement count button should be refocused');
+
+  const env2 = makeEnv();
+  env2.fireDOMContentLoaded();
+  env2.sandbox.switchTab('morning');
+  const focused2 = [];
+  env2.sandbox.document.activeElement = { getAttribute: () => null }; // e.g. search input
+  const origQS2 = env2.sandbox.document.querySelector;
+  env2.sandbox.document.querySelector = sel => {
+    if (sel.includes('#azkar-list button')) return { focus() { focused2.push(sel); } };
+    return origQS2.call(env2.sandbox.document, sel);
+  };
+  env2.sandbox.tapZikr('m19', 100);
+  assert.equal(focused2.length, 0, 'focus outside the list must not be stolen');
+});
+
+await test('J6: prefers-reduced-motion disables CSS animation and JS smooth scrolling', async () => {
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce)'));
+  const env = makeEnv();
+  env.sandbox.matchMedia = () => ({ matches: true });
+  env.fireDOMContentLoaded();
+  env.sandbox.switchTab('morning');
+  const calls = [];
+  env.sandbox.scrollTo = o => calls.push(o);
+  env.sandbox.tapZikr('m0', 1); // completes m0 -> finish_one -> scrollToNextUnfinished
+  await sleep(250);
+  assert.ok(calls.some(c => c.behavior === 'auto'), JSON.stringify(calls));
+  assert.ok(!calls.some(c => c.behavior === 'smooth'), JSON.stringify(calls));
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

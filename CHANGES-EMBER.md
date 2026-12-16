@@ -543,3 +543,234 @@ this machine (Node v24.21.0):
 - There is still no build to run: nothing to compile (single
   static HTML file), so "build passes" means the syntax, serve,
   clean-copy, and harness checks above — nothing more is claimed.
+
+---
+
+# Fourth pass — performance and accessibility only (appended; passes 1–3 F/G/H above were not redone)
+
+Scope per the Dec 15 plan bar and this pass's order: NEW theme only —
+performance and accessibility, and only *measurable waste or unreachable
+controls*, evidence first. `index.html` re-read in full as it stood
+after pass 3 (1,117 lines). Baseline first: the pass-3 harness still
+passed **42 passed, 0 failed** before any pass-4 edit. Evidence was
+probed before fixing (probe kept outside the tree at
+`~/azkar-p4-probe.mjs`): a static enumeration of every interactive
+element and its accessible name/state, computed WCAG contrast ratios,
+measured CSS target sizes, and Node timing benches for the suspected
+hot spots. New pinning tests were added and run against the unfixed
+file first (authentic failures observed, see Tests), then the fixes
+below were applied.
+
+Removals: **none.** No rows, content, or layout were removed or
+changed, and row order is unchanged. No visible text changed: every
+fix is an ARIA attribute, a focus restoration, or behaviour gated on
+the user's own reduced-motion setting. Default rendering for a user
+who has not set reduced motion is pixel-identical (failure to verify
+pixels is stated under Unverified).
+
+## Fixes applied (smallest correct change each)
+
+- **J1 — The four settings checkboxes had no accessible name.**
+  Each row is `<span>visible label</span><label><input …><span
+  class="slider"></span></label>`: the text span is a sibling (no
+  `for=`, not inside the label), and the wrapping label contains only
+  the empty slider span, so each checkbox's accessible name computed
+  to `""` (probe: label-for matches 0; no `aria-label` on any of the
+  four inputs at lines 421/425/429/433). Keyboard/screen-reader users
+  landed on four nameless checkboxes (the G13 slider outline shows
+  *that* something is focused, never *which* setting). Each input now
+  carries `aria-label` set to its exact visible label text.
+- **J2 — Count button named only "✓"/"×N"; favourite state was
+  colour-only.** The primary action of every item (`tapZikr`
+  button) had no `aria-label` (template line 927), so assistive tech
+  announced a checkmark or "×100" with no purpose and no progress.
+  It now carries `aria-label="المتبقي {remaining} من {count}"`
+  (visible glyph unchanged). The favourite toggle conveyed its state
+  solely by star fill (`var(--gold)` vs `none`); it now also carries
+  `aria-pressed="true|false"`.
+- **J3 — Active nav tab was colour-only.** `switchTab` marked the
+  current tab with the `.active` class alone (`aria-current`
+  occurrences: 0). It now clears `aria-current` from all nav items
+  and sets `aria-current="true"` on the active one, including the
+  "المزيد" fallback for menu categories (F9).
+- **J4 — Search toggle did not expose its state.** The button had
+  `aria-label` (F13) but no `aria-expanded`/`aria-controls` (0
+  occurrences), and `switchTab` closed the panel without any state
+  update. The markup now declares `aria-expanded="false"
+  aria-controls="search-panel"`; the toggle handler flips the
+  attribute with the panel, and `switchTab` resets it to `"false"`
+  when it hides the panel.
+- **J5 — Every tap/skip/undo/favourite destroyed keyboard focus.**
+  `renderAzkar` clears the list with `innerHTML = ''` and rebuilds
+  every button, and all four handlers end in `renderAzkar(...)`, so
+  activating a list button by keyboard dropped focus to `<body>`
+  (probe: 0 `activeElement` references in the file). Reaching the
+  morning count button for m19 by Tab takes roughly 59 presses
+  (~3 buttons per preceding item); a 100-count zikr therefore needed
+  ~100 full tab-throughs — unreachable in practice. `renderAzkar`
+  now captures the focused button's action signature
+  (`tapZikr|skipZikr|undoZikr|toggleFav|shareZikrById` + id) before
+  clearing, and `restoreListFocus` refocuses the equivalent button
+  after rebuilding (same action, or its undo counterpart once the
+  item flips state; on the completion screen, the reset button when
+  no list button matches). Focus outside the list is untouched —
+  the search input and settings checkboxes have no matching
+  `onclick`, so signatures stay null and nothing is stolen (pinned
+  by J5's second half).
+- **J6 — `prefers-reduced-motion` was ignored.** Probe: 0 matches,
+  against 2 `@keyframes`, 25 `transition:` declarations (including
+  the bottom-sheet spring overshoot), and two JS `behavior:
+  'smooth'` scrolls. A `@media (prefers-reduced-motion: reduce)`
+  block now collapses transition/animation durations, and both
+  smooth scrolls (`scrollToNextUnfinished`, reset) fall back to
+  `'auto'` when `window.matchMedia?.('(prefers-reduced-motion:
+  reduce)')?.matches` (guarded, so stub/older environments keep
+  smooth). Nothing changes for users who have not set it.
+
+## Performance — probed, nothing cleared the bar, no perf code changed
+
+Benches are Node v24.21.0 on this machine (desktop; a phone is slower
+in absolute terms but the same order of magnitude applies at this
+app's scale — at most 63 items, 21 per category):
+
+- **Clock `Intl` construction**: constructing the Hijri
+  `Intl.DateTimeFormat` + formatting costs ~139–158 µs/op vs ~2.4–2.7
+  µs/op for a cached formatter (two probe runs). Real waste in
+  relative terms, but it happens once per 60-second tick, saving
+  ~0.15 ms/min — below the user-hittable bar. Not changed.
+- **`getAllAzkarFlat()` / counts-map rebuild**: spreading the 63-item
+  flat array costs ~1.7 µs/op; `loadProgress`'s id→count map build
+  ~5.4 µs/op, and a tap calls it twice (~11 µs/tap). A precomputed map
+  would save microseconds nobody can feel. Not changed.
+- **Search normalization per keystroke**: ~174 µs to normalize all 21
+  morning texts vs ~1.8 µs against precomputed haystacks — 0.17 ms
+  per keystroke on desktop. Not changed.
+- **JSON parse per tap**: ~0.4 µs. Not a factor.
+- **Fonts**: family use is JetBrains Mono 9 stylesheet refs (time,
+  badges, pill, stats), Noto Naskh Arabic 7, Crimson Pro 1 (the
+  `.azkar-transliteration` class, on exactly 1 of 63 entries). Font
+  files are fetched lazily per used style/unicode subset and
+  `display=swap` is already set; trimming Crimson's unused upright
+  axes would save only CSS bytes in the one shared render-blocking
+  stylesheet, while dropping Crimson would visibly change m0's
+  transliteration typeface. No measurable network gain; not changed.
+- **Full-list re-render per tap** is the largest algorithmic waste
+  (21 nodes rebuilt per category render, up to 63 in Favorites).
+  The real fix — updating only the changed item — needs a real DOM
+  to verify focus/scroll behaviour safely; the harness stubs do not
+  parse `innerHTML`, and no browser was opened (per orders, as in
+  passes 1–3). Recorded below instead of shipping unverifiable
+  surgery; J5 removes its worst user-visible consequence (focus
+  loss) without changing the render strategy.
+
+## Found, not fixed (with mechanism)
+
+Pass-1 N1–N10, pass-2 N11–N15, and pass-3 N16 stand unchanged and
+were not redone. New items:
+
+- **N17 — Light-theme small gold text fails WCAG AA contrast
+  (computed, not sampled).** Relative-luminance ratios from the CSS
+  hex values: morning-light gold `#D97706` on `#F8FAFC` = 3.04:1 and
+  on the badge surface `#F1F5F9` = 2.91:1; evening-light `#EA580C`
+  = 3.35:1 / 3.11:1 — against the 4.5:1 needed for normal text (the
+  0.75rem badge and 0.85rem virtue lines are normal-size text).
+  `--gold-light` as small text (transliteration) is worse:
+  `#FBBF24` on `#F8FAFC` = 1.60:1, `#A78BFA` on `#F5F3FF` = 2.48:1,
+  the latter failing even the 3:1 large-text floor at the light end
+  of `gradient-text` headings. Dark themes pass (gold 8.70:1 and
+  6.30:1; secondary text 6.35:1). Separately, `.azkar-item.skipped`
+  at `opacity: 0.4` blends the zikr text to an effective 3.67:1
+  (done at 0.6 reaches 6.88:1 and passes). Mechanism preventing a
+  smallest-change fix: one `--gold`/`--gold-light` token feeds small
+  text, large gradient headings, and button gradients alike, so
+  retuning it recolours every gold surface — a design decision.
+  Passing shades exist (probe: `#B45309` = 4.80:1/4.58:1,
+  `#C2410C` = 4.88:1; skipped at 0.55 would reach 5.94:1); left for
+  that decision, not silently restyled here.
+- **N18 — Sheets are not dialogs for keyboard/screen-reader users.**
+  Neither sheet has `role="dialog"`/`aria-modal` (0 occurrences),
+  opening one neither moves focus into it nor traps Tab (background
+  top-bar and list controls stay tabbable behind the overlay;
+  `inert` applies only while closed), and closing does not return
+  focus to the trigger. A correct fix is a focus-trap + return-focus
+  policy; adding `aria-modal` without the trap would misdescribe the
+  behaviour. Left.
+- **N19 — Touch targets below the 44px guideline (measured CSS).**
+  `.tool-btn` 34×34, `.icon-btn` 40×40 (36×36 at ≤380px),
+  `.azkar-skip-btn` 40×40 (36×36 small), `.toggle-switch` 48×26;
+  only `.azkar-count-btn` (64/54px) meets it. Enlarging them is a
+  layout change, excluded by this pass's rules. Left.
+- **N20 — `gradient-text` under forced-colors (inferred, not
+  browser-verified).** Headings/time/streak use
+  `background-clip: text` with `-webkit-text-fill-color:
+  transparent`; grep `forced-colors` = 0. Under Windows forced
+  colors the clipped background is stripped, leaving transparent-fill
+  text at risk of invisibility. Remediation needs a forced-color
+  override palette (design). Left.
+- **N21 — Incremental list updates (performance).** See the
+  Performance section: full re-render per tap is real but small at
+  this scale (≤63 nodes) and cannot be pinned safely without a real
+  DOM. Left until it can be browser-verified.
+- Pass-1 **N7 re-checked** under this pass's accessibility theme and
+  left standing as the pass-1 decision: pinch zoom stays disabled
+  (`maximum-scale=1.0, user-scalable=no`); the A+/A− stepper scales
+  zikr text only, a partial alternative. Not redone here.
+
+## Restated clean (checked this pass, no defect)
+
+- **Focus visibility for sighted keyboard users**: no stylesheet
+  rule removes outlines from native buttons (grep `outline`: only
+  `.search-input`, which substitutes a `:focus` border + shadow,
+  and the G13 toggle `:focus-visible` rule), so UA focus outlines
+  remain on buttons, nav items, and menu cards.
+- **Live announcements**: toasts already carry `role="status"`
+  (G5); the clock text is deliberately not a live region, so the
+  per-minute updates stay silent.
+- **Hidden search input** is `display: none` via `.hidden`, hence
+  out of the tab order while closed; scroll listener is passive
+  and debounced (passes 1–2).
+- No credentials, keys, or keystores anywhere in the tree
+  (pattern scan over `index.html` and the harness: no matches).
+
+## Tests and verification (exact results)
+
+The harness `tests/ember-fixes.mjs` gained a `removeAttribute` stub
+and 6 fourth-pass tests (J1–J6), pinning every fix above. J5 pins
+the restore logic at the same stub level as the rest of the harness
+(patched `document.activeElement`/`querySelector`), including the
+no-steal case. Observed sequence on this machine (Node v24.21.0):
+
+- Baseline before pass-4 edits: **42 passed, 0 failed**.
+- Extended harness against the unfixed (post-pass-3) file, run
+  before any fix and re-run afterwards from a saved copy:
+  **42 passed, 6 failed** — the failures are exactly J1–J6.
+- Fixed file: **`node tests/ember-fixes.mjs` (from `Azkar/`) →
+  48 passed, 0 failed** (run after the fixes and again after the
+  pre-fix-copy verification restore).
+- `node --check` on the extracted inline script: OK (1 script block).
+- Static serve check (Python `http.server` on localhost, fetched
+  and shut down in the same probe): `GET /index.html` → **200**,
+  84,202 bytes; `GET /README.md` → **200**, 1,942 bytes.
+- Size after fixes: 1,145 lines (was 1,117; diff +41/−13 lines),
+  84,202 bytes (was 82,059). CRLF preserved throughout (1,145 CRLF,
+  0 bare LF).
+
+## Unverified, plainly
+
+- No browser was opened and no emulator started (per orders, as in
+  passes 1–3): J5's focus restoration is verified at the logic
+  level by the harness stubs only — real-browser focus behaviour
+  (including Safari's click-does-not-focus quirk and any
+  `:focus-visible` outline after programmatic refocus), screen-
+  reader announcements of the new labels/states, reduced-motion
+  rendering, and sheet transitions were **not** observed by pixels
+  or a real assistive technology.
+- Contrast ratios in N17 are computed from the CSS hex values by
+  the WCAG luminance formula, not sampled from rendered pixels;
+  gradient-text ratios vary along the gradient.
+- Benchmarks are Node-on-desktop timings; phone timings will differ
+  in absolute terms. Font loading behaviour offline remains as
+  stated in passes 1–3.
+- There is still no build to run: nothing to compile (single static
+  HTML file), so "build passes" means the syntax, serve, and
+  harness checks above — nothing more is claimed.

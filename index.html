@@ -286,6 +286,9 @@
             .nav-item svg { width: 20px; height: 20px; }
             .azkar-item { padding: 1rem; }
         }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+        }
     </style>
 </head>
 <body data-tod="morning">
@@ -315,7 +318,7 @@
     </div>
     
     <div class="tb-actions-end">
-        <button class="icon-btn" id="search-toggle" aria-label="بحث">
+        <button class="icon-btn" id="search-toggle" aria-label="بحث" aria-expanded="false" aria-controls="search-panel">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </button>
     </div>
@@ -418,19 +421,19 @@
 
     <div class="settings-row">
         <span style="font-weight: bold;">إظهار الترجمة (Translation)</span>
-        <label class="toggle-switch"><input type="checkbox" id="set-trans" onchange="toggleSetting('showTranslation', this.checked)"><span class="slider"></span></label>
+        <label class="toggle-switch"><input type="checkbox" id="set-trans" aria-label="إظهار الترجمة (Translation)" onchange="toggleSetting('showTranslation', this.checked)"><span class="slider"></span></label>
     </div>
     <div class="settings-row">
         <span style="font-weight: bold;">إظهار التشكيل</span>
-        <label class="toggle-switch"><input type="checkbox" id="set-tash" onchange="toggleSetting('showTashkeel', this.checked)"><span class="slider"></span></label>
+        <label class="toggle-switch"><input type="checkbox" id="set-tash" aria-label="إظهار التشكيل" onchange="toggleSetting('showTashkeel', this.checked)"><span class="slider"></span></label>
     </div>
     <div class="settings-row">
         <span style="font-weight: bold;">الاهتزاز عند النقر (Haptics)</span>
-        <label class="toggle-switch"><input type="checkbox" id="set-hap" onchange="toggleSetting('enableHaptics', this.checked)"><span class="slider"></span></label>
+        <label class="toggle-switch"><input type="checkbox" id="set-hap" aria-label="الاهتزاز عند النقر (Haptics)" onchange="toggleSetting('enableHaptics', this.checked)"><span class="slider"></span></label>
     </div>
     <div class="settings-row">
         <span style="font-weight: bold;">التذكير داخل التطبيق</span>
-        <label class="toggle-switch"><input type="checkbox" id="set-notif" onchange="requestNotifications(this.checked)"><span class="slider"></span></label>
+        <label class="toggle-switch"><input type="checkbox" id="set-notif" aria-label="التذكير داخل التطبيق" onchange="requestNotifications(this.checked)"><span class="slider"></span></label>
     </div>
 </div>
 
@@ -796,12 +799,13 @@ function getCurrentTOD() {
 
 function switchTab(cat) {
     azkarCurrentCat = cat;
-    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(b => { b.classList.remove('active'); b.removeAttribute?.('aria-current'); });
     const btn = document.querySelector(`.nav-item[onclick*="${cat}"]`);
-    if (btn) btn.classList.add('active');
-    else document.querySelector('.nav-item[onclick*="openMenu"]')?.classList.add('active');
-    
+    const activeBtn = btn || document.querySelector('.nav-item[onclick*="openMenu"]');
+    if (activeBtn) { activeBtn.classList.add('active'); activeBtn.setAttribute('aria-current', 'true'); }
+
     document.getElementById('search-panel').classList.add('hidden');
+    document.getElementById('search-toggle').setAttribute('aria-expanded', 'false');
     document.getElementById('azkar-search').value = '';
     currentSearchQuery = '';
     
@@ -855,7 +859,27 @@ function saveProgress(cat, prog) {
     localStorage.setItem(`progress_${cat}_${new Date().toDateString()}`, JSON.stringify(prog));
 }
 
+// Re-rendering rebuilds every list button, which drops keyboard focus to <body>;
+// put focus back on the equivalent button when it was inside the list.
+function restoreListFocus(sig) {
+    if (!sig) return false;
+    const prefixes = {
+        tapZikr: [`tapZikr('${sig[2]}'`, `undoZikr('${sig[2]}'`],
+        skipZikr: [`skipZikr('${sig[2]}'`, `undoZikr('${sig[2]}'`],
+        undoZikr: [`tapZikr('${sig[2]}'`],
+        toggleFav: [`toggleFav('${sig[2]}'`],
+        shareZikrById: [`shareZikrById('${sig[2]}'`],
+    }[sig[1]] || [];
+    for (const p of prefixes) {
+        const b = document.querySelector(`#azkar-list button[onclick^="${p}"]`);
+        if (b) { b.focus(); return true; }
+    }
+    return false;
+}
+
 function renderAzkar(cat) {
+    const ae = document.activeElement;
+    const focusSig = (ae && typeof ae.getAttribute === 'function') ? (ae.getAttribute('onclick') || '').match(/^(tapZikr|skipZikr|undoZikr|toggleFav|shareZikrById)\('([^']+)'/) : null;
     const list = document.getElementById('azkar-list');
     const comp = document.getElementById('azkar-completion');
     let entries = getZikrData(cat).map((z, index) => ({ z, index }));
@@ -884,6 +908,7 @@ function renderAzkar(cat) {
         list.innerHTML = ''; list.classList.add('hidden');
         comp.classList.remove('hidden');
         checkAndUpdateStreak();
+        if (focusSig && !restoreListFocus(focusSig)) comp.querySelector?.('button')?.focus();
         return;
     }
 
@@ -924,7 +949,7 @@ function renderAzkar(cat) {
             // Standard action buttons
             btnHTML = `<button class="azkar-skip-btn" aria-label="تخطي" onclick="skipZikr('${z.id}')">⏭</button>
              <span style="font-family:'JetBrains Mono'; color:var(--text-3); min-width:30px; text-align:center; font-weight: bold;">${pVal}/${z.count}</span>
-             <button class="azkar-count-btn" onclick="tapZikr('${z.id}', ${pVal})">${pVal > 1 ? '×'+pVal : '✓'}</button>`;
+             <button class="azkar-count-btn" aria-label="المتبقي ${pVal} من ${z.count}" onclick="tapZikr('${z.id}', ${pVal})">${pVal > 1 ? '×'+pVal : '✓'}</button>`;
         }
 
         const isFav = favorites.has(z.id);
@@ -936,7 +961,7 @@ function renderAzkar(cat) {
                 <span class="zikr-badge">${index + 1}</span>
                 <div class="zikr-tools">
                     <button class="tool-btn" onclick="shareZikrById('${z.id}')" title="مشاركة" aria-label="مشاركة"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
-                    <button class="tool-btn" onclick="toggleFav('${z.id}')" title="مفضلة" aria-label="المفضلة"><svg width="18" height="18" viewBox="0 0 24 24" style="fill:${starFill};stroke:${starColor}" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
+                    <button class="tool-btn" onclick="toggleFav('${z.id}')" title="مفضلة" aria-label="المفضلة" aria-pressed="${isFav}"><svg width="18" height="18" viewBox="0 0 24 24" style="fill:${starFill};stroke:${starColor}" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
                 </div>
             </div>
             <div class="azkar-text">${displayText.replace(/\n/g, '<br>')}</div>
@@ -950,6 +975,7 @@ function renderAzkar(cat) {
         `;
         list.appendChild(el);
     });
+    if (focusSig) restoreListFocus(focusSig);
 }
 
 // Interactions
@@ -963,7 +989,7 @@ function scrollToNextUnfinished() {
         if (next) {
             // Calculate height accommodating the fixed top bar and padding
             const y = next.getBoundingClientRect().top + window.scrollY - 160; 
-            window.scrollTo({top: y, behavior: 'smooth'});
+            window.scrollTo({top: y, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth'});
         }
     }, 150); // slight delay to allow the CSS animations to settle
 }
@@ -1035,13 +1061,15 @@ window.resetAzkar = function(cat) {
         localStorage.removeItem(`progress_${cat}_${new Date().toDateString()}`); 
         localStorage.removeItem('azkar_scroll_' + cat);
         renderAzkar(cat);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth' });
     }
 };
 
 // Search
 document.getElementById('search-toggle').addEventListener('click', () => {
+    const toggleBtn = document.getElementById('search-toggle');
     const p = document.getElementById('search-panel'); p.classList.toggle('hidden');
+    toggleBtn.setAttribute('aria-expanded', String(!p.classList.contains('hidden')));
     if(!p.classList.contains('hidden')) document.getElementById('azkar-search').focus();
     else { currentSearchQuery = ''; document.getElementById('azkar-search').value = ''; renderAzkar(azkarCurrentCat); }
 });
